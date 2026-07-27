@@ -1,6 +1,6 @@
-# [Project name]
+# Telegram QR Rewards Bot
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Telegram bot for QR request handling, admin review, user balances, withdrawals, and referrals.
 
 ## Run & Operate
 
@@ -10,6 +10,8 @@ _Replace the heading above with the project's name, and this line with one sente
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string
+- Required secret: `TELEGRAM_BOT_TOKEN`
+- Required env: `TELEGRAM_ADMIN_CHAT_ID` — numeric Telegram chat ID for admin notifications
 
 ## Stack
 
@@ -22,15 +24,22 @@ _Replace the heading above with the project's name, and this line with one sente
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/api-server/src/lib/telegram-bot.ts` — Telegram long-polling handlers and workflows
+- `lib/db/src/schema/index.ts` — bot users, QR requests, and withdrawals
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- Uses direct Telegram Bot API long polling, so no Telegram connector or public webhook is required.
+- Wallet amounts are stored in INR paise; USDT is displayed at the requested fixed 100 INR = 1 USDT rate.
+- QR earnings are credited only after the admin approves a request; declined withdrawals refund the reserved balance.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- English and Chinese onboarding
+- QR request timer and admin link forwarding
+- Admin approve/decline controls for QR requests and withdrawals
+- INR/USDT withdrawal account collection with ₹200/$2 minimum
+- Referral links and QR-rate increases at 10-referral tiers
 
 ## User preferences
 
@@ -38,7 +47,8 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Run `pnpm --filter @workspace/db run push` after schema changes.
+- Restart the API workflow after changing bot code or environment variables.
 
 ## Pointers
 

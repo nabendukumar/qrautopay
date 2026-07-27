@@ -1,0 +1,1 @@
+- [Telegram bot setup](telegram-bot.md) — direct Bot API polling is used; wallet and referral pricing follow the configured INR/USDT rules.
