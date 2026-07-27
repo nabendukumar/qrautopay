@@ -43,6 +43,10 @@ const TIER_PRICE_PAISE = 1_000;
 const MIN_WITHDRAWAL_PAISE = 20_000;
 
 let botUsername = "your_bot";
+const activeQrTimers = new Map<
+  number,
+  { interval: ReturnType<typeof setInterval>; timeout: ReturnType<typeof setTimeout> }
+>();
 
 const labels = {
   en: {
@@ -288,6 +292,12 @@ async function handleStart(message: TelegramMessage, from: TelegramUser, text: s
 }
 
 async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typeof getUser>>>, from: TelegramUser) {
+  const previousTimer = activeQrTimers.get(chatId);
+  if (previousTimer) {
+    clearInterval(previousTimer.interval);
+    clearTimeout(previousTimer.timeout);
+    activeQrTimers.delete(chatId);
+  }
   const price = priceFor(user.referralCount);
   const expiresAt = new Date(Date.now() + FIVE_MINUTES);
   const inserted = await db
@@ -327,8 +337,9 @@ async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typ
     }).catch((error) => logger.warn({ error }, "Unable to update QR timer"));
   }, 10_000);
 
-  setTimeout(() => {
+  const timeout = setTimeout(() => {
     clearInterval(interval);
+    activeQrTimers.delete(chatId);
     void telegram("editMessageText", {
       chat_id: chatId,
       message_id: timerMessage.message_id,
@@ -336,6 +347,7 @@ async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typ
       reply_markup: backMarkup(),
     }).catch((error) => logger.warn({ error }, "Unable to finish QR timer"));
   }, FIVE_MINUTES);
+  activeQrTimers.set(chatId, { interval, timeout });
 }
 
 async function handleBalance(chatId: number, user: NonNullable<Awaited<ReturnType<typeof getUser>>>) {
@@ -366,6 +378,12 @@ async function handleUserCallback(query: TelegramCallback) {
     return;
   }
   if (data === "menu:home") {
+    const activeTimer = activeQrTimers.get(message.chat.id);
+    if (activeTimer) {
+      clearInterval(activeTimer.interval);
+      clearTimeout(activeTimer.timeout);
+      activeQrTimers.delete(message.chat.id);
+    }
     await db.update(botUsers).set({ pendingAction: null, pendingMethod: null, pendingAccount: null }).where(eq(botUsers.telegramId, user.telegramId));
     await telegram("editMessageText", {
       chat_id: message.chat.id,
