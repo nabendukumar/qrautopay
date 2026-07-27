@@ -284,14 +284,28 @@ async function showMenu(chatId: number, user: NonNullable<Awaited<ReturnType<typ
   await sendMessage(chatId, labels[language].menu, menuMarkup());
 }
 
+async function editMenuMessage(
+  message: TelegramMessage,
+  text: string,
+  replyMarkup: ReplyMarkup,
+): Promise<TelegramMessage> {
+  return telegram<TelegramMessage>("editMessageText", {
+    chat_id: message.chat.id,
+    message_id: message.message_id,
+    text,
+    reply_markup: replyMarkup,
+  });
+}
+
 async function handleStart(message: TelegramMessage, from: TelegramUser, text: string) {
   const refId = text.split(/\s+/)[1]?.replace(/^ref_/, "");
   const user = await ensureUser(from, refId);
-  await db.update(botUsers).set({ pendingAction: null, pendingMethod: null, pendingAccount: null }).where(eq(botUsers.telegramId, user.telegramId));
+  await db.update(botUsers).set({ pendingAction: null, pendingMethod: null, pendingAccount: null, pendingMessageId: null }).where(eq(botUsers.telegramId, user.telegramId));
   await sendMessage(message.chat.id, labels.en.greeting, languageMarkup());
 }
 
-async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typeof getUser>>>, from: TelegramUser) {
+async function handleQr(message: TelegramMessage, user: NonNullable<Awaited<ReturnType<typeof getUser>>>, from: TelegramUser) {
+  const chatId = message.chat.id;
   const previousTimer = activeQrTimers.get(chatId);
   if (previousTimer) {
     clearInterval(previousTimer.interval);
@@ -311,7 +325,8 @@ async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typ
   const request = inserted[0];
   const language = languageFor(user);
   await telegram("sendChatAction", { chat_id: chatId, action: "typing" });
-  const timerMessage = await sendMessage(chatId, labels[language].generating(300), backMarkup());
+  await editMenuMessage(message, labels[language].generating(300), backMarkup());
+  const timerMessage = message;
 
   if (ADMIN_CHAT_ID) {
     const adminMessage = await sendMessage(
@@ -374,7 +389,7 @@ async function handleUserCallback(query: TelegramCallback) {
     const selected = data.endsWith(":zh") ? "zh" : "en";
     await db.update(botUsers).set({ language: selected }).where(eq(botUsers.telegramId, user.telegramId));
     const fresh = await getUser(user.telegramId);
-    if (fresh) await showMenu(message.chat.id, fresh);
+    if (fresh) await editMenuMessage(message, labels[selected].menu, menuMarkup());
     return;
   }
   if (data === "menu:home") {
@@ -384,7 +399,7 @@ async function handleUserCallback(query: TelegramCallback) {
       clearTimeout(activeTimer.timeout);
       activeQrTimers.delete(message.chat.id);
     }
-    await db.update(botUsers).set({ pendingAction: null, pendingMethod: null, pendingAccount: null }).where(eq(botUsers.telegramId, user.telegramId));
+    await db.update(botUsers).set({ pendingAction: null, pendingMethod: null, pendingAccount: null, pendingMessageId: null }).where(eq(botUsers.telegramId, user.telegramId));
     await telegram("editMessageText", {
       chat_id: message.chat.id,
       message_id: message.message_id,
@@ -394,30 +409,52 @@ async function handleUserCallback(query: TelegramCallback) {
     return;
   }
   if (data === "menu:qr") {
-    await handleQr(message.chat.id, user, query.from);
+    await handleQr(message, user, query.from);
     return;
   }
   if (data === "menu:balance") {
-    await handleBalance(message.chat.id, user);
+    const price = priceFor(user.referralCount);
+    await editMenuMessage(
+      message,
+      labels[language].balanceText(
+        inr(user.balancePaise),
+        usd(user.balancePaise),
+        inr(price),
+        user.referralCount,
+      ),
+      backMarkup(),
+    );
     return;
   }
   if (data === "menu:refer") {
-    await handleRefer(message.chat.id, user);
+    await editMenuMessage(
+      message,
+      labels[language].referral(
+        `https://t.me/${botUsername}?start=ref_${user.telegramId}`,
+        user.referralCount,
+      ),
+      backMarkup(),
+    );
     return;
   }
   if (data === "menu:withdraw") {
-    await sendMessage(message.chat.id, labels[language].chooseMethod, methodMarkup());
+    await editMenuMessage(message, labels[language].chooseMethod, methodMarkup());
     return;
   }
   if (data.startsWith("withdraw_method:")) {
     const method = data.endsWith(":usdt") ? "USDT" : "INR";
     await db.update(botUsers).set({ pendingAction: "withdraw_account", pendingMethod: method }).where(eq(botUsers.telegramId, user.telegramId));
-    await sendMessage(message.chat.id, method === "USDT" ? labels[language].askUsdt : labels[language].askInr, backMarkup());
+    const promptMessage = await editMenuMessage(
+      message,
+      method === "USDT" ? labels[language].askUsdt : labels[language].askInr,
+      backMarkup(),
+    );
+    await db.update(botUsers).set({ pendingMessageId: promptMessage.message_id }).where(eq(botUsers.telegramId, user.telegramId));
     return;
   }
   if (data === "withdraw_submit") {
     if (user.balancePaise < MIN_WITHDRAWAL_PAISE || !user.pendingAccount || !user.pendingMethod) {
-      await sendMessage(message.chat.id, labels[language].low, methodMarkup());
+      await editMenuMessage(message, labels[language].low, methodMarkup());
       return;
     }
     const withdrawal = (await db.insert(withdrawals).values({
@@ -426,12 +463,12 @@ async function handleUserCallback(query: TelegramCallback) {
       account: user.pendingAccount,
       amountPaise: user.balancePaise,
     }).returning())[0];
-    await db.update(botUsers).set({ balancePaise: 0, pendingAction: null, pendingMethod: null, pendingAccount: null }).where(eq(botUsers.telegramId, user.telegramId));
+    await db.update(botUsers).set({ balancePaise: 0, pendingAction: null, pendingMethod: null, pendingAccount: null, pendingMessageId: null }).where(eq(botUsers.telegramId, user.telegramId));
     if (ADMIN_CHAT_ID) {
       const adminMessage = await sendMessage(ADMIN_CHAT_ID, `New withdrawal #${withdrawal.id}\nUser: ${formatUser(query.from)}\nMethod: ${withdrawal.method}\nAccount: ${withdrawal.account}\nAmount: ₹${inr(withdrawal.amountPaise)} / $${usd(withdrawal.amountPaise)}`, adminMarkup("withdraw", withdrawal.id));
       await db.update(withdrawals).set({ adminMessageId: adminMessage.message_id }).where(eq(withdrawals.id, withdrawal.id));
     }
-    await sendMessage(message.chat.id, labels[language].submitted, backMarkup());
+    await editMenuMessage(message, labels[language].submitted, backMarkup());
   }
 }
 
@@ -452,11 +489,11 @@ async function handleAdminCallback(query: TelegramCallback) {
       await db.update(qrRequests).set({ status: "approved" }).where(and(eq(qrRequests.id, id), eq(qrRequests.status, "pending")));
       await db.update(botUsers).set({ balancePaise: targetUser.balancePaise + request.pricePaise }).where(eq(botUsers.telegramId, request.telegramId));
       const language = languageFor(targetUser);
-      await sendMessage(Number(request.telegramId), `${labels[language].approved}\nAdded: ₹${inr(request.pricePaise)} / $${usd(request.pricePaise)}\n\n${labels[language].balanceText(inr(targetUser.balancePaise + request.pricePaise), usd(targetUser.balancePaise + request.pricePaise), inr(priceFor(targetUser.referralCount)), targetUser.referralCount)}`, menuMarkup());
+      await sendMessage(Number(request.telegramId), `${labels[language].approved}\nAdded: ₹${inr(request.pricePaise)} / $${usd(request.pricePaise)}\n\n${labels[language].balanceText(inr(targetUser.balancePaise + request.pricePaise), usd(targetUser.balancePaise + request.pricePaise), inr(priceFor(targetUser.referralCount)), targetUser.referralCount)}`, backMarkup());
       await telegram("editMessageReplyMarkup", { chat_id: ADMIN_CHAT_ID, message_id: query.message.message_id, reply_markup: { inline_keyboard: [] } });
     } else if (action === "decline") {
       await db.update(qrRequests).set({ status: "declined" }).where(and(eq(qrRequests.id, id), eq(qrRequests.status, "pending")));
-      await sendMessage(Number(request.telegramId), "Your QR request was declined by the admin.", menuMarkup());
+      await sendMessage(Number(request.telegramId), "Your QR request was declined by the admin.", backMarkup());
       await telegram("editMessageReplyMarkup", { chat_id: ADMIN_CHAT_ID, message_id: query.message.message_id, reply_markup: { inline_keyboard: [] } });
     }
     return;
@@ -470,12 +507,12 @@ async function handleAdminCallback(query: TelegramCallback) {
     if (action === "approve") {
       await db.update(withdrawals).set({ status: "approved" }).where(and(eq(withdrawals.id, id), eq(withdrawals.status, "pending")));
       const language = languageFor(targetUser);
-      await sendMessage(Number(withdrawal.telegramId), labels[language].approved, menuMarkup());
+      await sendMessage(Number(withdrawal.telegramId), labels[language].approved, backMarkup());
     } else if (action === "decline") {
       await db.update(withdrawals).set({ status: "declined" }).where(and(eq(withdrawals.id, id), eq(withdrawals.status, "pending")));
       await db.update(botUsers).set({ balancePaise: targetUser.balancePaise + withdrawal.amountPaise }).where(eq(botUsers.telegramId, withdrawal.telegramId));
       const language = languageFor(targetUser);
-      await sendMessage(Number(withdrawal.telegramId), labels[language].declined, menuMarkup());
+      await sendMessage(Number(withdrawal.telegramId), labels[language].declined, backMarkup());
     }
     await telegram("editMessageReplyMarkup", { chat_id: ADMIN_CHAT_ID, message_id: query.message.message_id, reply_markup: { inline_keyboard: [] } });
   }
@@ -494,7 +531,7 @@ async function handleAdminReply(message: TelegramMessage): Promise<boolean> {
   await db.update(qrRequests).set({ link: url }).where(eq(qrRequests.id, request.id));
   const user = await getUser(request.telegramId);
   if (user) {
-    await sendMessage(Number(request.telegramId), url);
+    await sendMessage(Number(request.telegramId), url, backMarkup());
   }
   await sendMessage(ADMIN_CHAT_ID, `QR link forwarded to user for request #${request.id}. Now choose Approve or Decline.`);
   return true;
@@ -516,21 +553,32 @@ async function handleMessage(message: TelegramMessage) {
   if (user.pendingAction === "withdraw_account" && message.text) {
     const account = message.text.trim();
     if (account.length < 3 || account.length > 120) {
-      await sendMessage(message.chat.id, "Please send a valid account ID.");
+      await sendMessage(message.chat.id, "Please send a valid account ID.", backMarkup());
       return;
     }
     await db.update(botUsers).set({ pendingAccount: account, pendingAction: "withdraw_confirm" }).where(eq(botUsers.telegramId, user.telegramId));
     const language = languageFor(user);
+    const promptMessageId = user.pendingMessageId ?? message.message_id;
     if (user.balancePaise < MIN_WITHDRAWAL_PAISE) {
-      await sendMessage(message.chat.id, labels[language].low, methodMarkup());
+      await telegram("editMessageText", {
+        chat_id: message.chat.id,
+        message_id: promptMessageId,
+        text: labels[language].low,
+        reply_markup: methodMarkup(),
+      });
     } else {
-      await sendMessage(message.chat.id, labels[language].confirm(user.pendingMethod ?? "INR", account, inr(user.balancePaise)), {
-        inline_keyboard: [[{ text: "Submit", callback_data: "withdraw_submit" }], [{ text: "‹ Back to menu", callback_data: "menu:home" }]],
+      await telegram("editMessageText", {
+        chat_id: message.chat.id,
+        message_id: promptMessageId,
+        text: labels[language].confirm(user.pendingMethod ?? "INR", account, inr(user.balancePaise)),
+        reply_markup: {
+          inline_keyboard: [[{ text: "Submit", callback_data: "withdraw_submit" }], [{ text: "‹ Back to menu", callback_data: "menu:home" }]],
+        },
       });
     }
     return;
   }
-  await sendMessage(message.chat.id, labels[languageFor(user)].generic, menuMarkup());
+  await sendMessage(message.chat.id, labels[languageFor(user)].generic, backMarkup());
 }
 
 async function poll(offset: number): Promise<number> {

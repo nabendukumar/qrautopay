@@ -18,6 +18,7 @@ export const botUsers = pgTable("bot_users", {
   pendingAction: text("pending_action"),
   pendingMethod: text("pending_method"),
   pendingAccount: text("pending_account"),
+  pendingMessageId: integer("pending_message_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
