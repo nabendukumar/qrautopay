@@ -12,6 +12,7 @@ Telegram bot for QR request handling, admin review, user balances, withdrawals, 
 - Required env: `DATABASE_URL` — Postgres connection string
 - Required secret: `TELEGRAM_BOT_TOKEN`
 - Required env: `TELEGRAM_ADMIN_CHAT_ID` — numeric Telegram chat ID for admin notifications
+- Render Blueprint: `render.yaml` (use a Worker because Telegram long polling must stay continuously running)
 
 ## Stack
 
@@ -49,6 +50,7 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 - Run `pnpm --filter @workspace/db run push` after schema changes.
 - Restart the API workflow after changing bot code or environment variables.
+- On Render, add `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_ADMIN_CHAT_ID`; the included Blueprint provisions the database and prompts for the two Telegram values.
 
 ## Pointers
 

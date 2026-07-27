@@ -54,7 +54,7 @@ const labels = {
     balance: "Balance",
     refer: "Refer",
     generating: (seconds: number) =>
-      `Generating QR, please wait...\n\nLive timer: ${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`,
+      `⏳ Generating QR, please wait...\n\n${timerBar(seconds)}  ${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`,
     waiting: "The 5-minute generation window is complete. Please wait for the admin to send your QR link.",
     adminNotified: "Your request has been sent to the admin. The QR link will be delivered here after review.",
     balanceText: (inr: string, usd: string, price: string, refs: number) =>
@@ -65,7 +65,7 @@ const labels = {
     confirm: (method: string, account: string, amount: string) =>
       `Withdrawal request\n\nMethod: ${method}\nAccount: ${account}\nAmount: ₹${amount}\n\nPress Submit to send it to admin.`,
     low: "Low balance. Minimum withdrawal is ₹200 / $2.",
-    submitted: "Withdrawal request submitted. Admin will review it and notify you here.",
+    submitted: "✅ Withdrawal request submitted.\n\nPlease wait for 2 hours for payout.",
     approved: "Approved. Your withdrawal has been approved by the admin.",
     declined: "Your withdrawal was declined. The amount has been returned to your balance.",
     referral: (link: string, refs: number) =>
@@ -81,7 +81,7 @@ const labels = {
     balance: "余额",
     refer: "邀请",
     generating: (seconds: number) =>
-      `正在生成二维码，请稍候...\n\n计时：${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`,
+      `⏳ 正在生成二维码，请稍候...\n\n${timerBar(seconds)}  ${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`,
     waiting: "5分钟生成时间已结束，请等待管理员发送二维码链接。",
     adminNotified: "您的请求已发送给管理员，审核后链接会发送到这里。",
     balanceText: (inr: string, usd: string, price: string, refs: number) =>
@@ -92,7 +92,7 @@ const labels = {
     confirm: (method: string, account: string, amount: string) =>
       `提现申请\n\n方式：${method}\n账户：${account}\n金额：₹${amount}\n\n点击 Submit 提交给管理员。`,
     low: "余额不足。最低提现金额为 ₹200 / $2。",
-    submitted: "提现申请已提交，管理员审核后会在这里通知您。",
+    submitted: "✅ 提现申请已提交。\n\n请等待2小时到账。",
     approved: "提现已批准。",
     declined: "提现被拒绝，金额已退回您的余额。",
     referral: (link: string, refs: number) =>
@@ -104,6 +104,11 @@ const labels = {
 
 function languageFor(user: { language: string }): "en" | "zh" {
   return user.language === "zh" ? "zh" : "en";
+}
+
+function timerBar(seconds: number): string {
+  const filled = Math.max(0, Math.min(10, Math.ceil(seconds / 30)));
+  return `${"▰".repeat(filled)}${"▱".repeat(10 - filled)}`;
 }
 
 function menuMarkup(): ReplyMarkup {
@@ -118,6 +123,12 @@ function menuMarkup(): ReplyMarkup {
         { text: "Refer", callback_data: "menu:refer" },
       ],
     ],
+  };
+}
+
+function backMarkup(): ReplyMarkup {
+  return {
+    inline_keyboard: [[{ text: "‹ Back to menu", callback_data: "menu:home" }]],
   };
 }
 
@@ -139,7 +150,7 @@ function methodMarkup(): ReplyMarkup {
         { text: "USDT", callback_data: "withdraw_method:usdt" },
         { text: "INR", callback_data: "withdraw_method:inr" },
       ],
-      [{ text: "Back", callback_data: "menu:home" }],
+      [{ text: "‹ Back to menu", callback_data: "menu:home" }],
     ],
   };
 }
@@ -289,7 +300,8 @@ async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typ
     .returning();
   const request = inserted[0];
   const language = languageFor(user);
-  const timerMessage = await sendMessage(chatId, labels[language].generating(300));
+  await telegram("sendChatAction", { chat_id: chatId, action: "typing" });
+  const timerMessage = await sendMessage(chatId, labels[language].generating(300), backMarkup());
 
   if (ADMIN_CHAT_ID) {
     const adminMessage = await sendMessage(
@@ -311,6 +323,7 @@ async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typ
       chat_id: chatId,
       message_id: timerMessage.message_id,
       text: labels[language].generating(remaining),
+      reply_markup: backMarkup(),
     }).catch((error) => logger.warn({ error }, "Unable to update QR timer"));
   }, 10_000);
 
@@ -320,6 +333,7 @@ async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typ
       chat_id: chatId,
       message_id: timerMessage.message_id,
       text: `${labels[language].waiting}\n\n${labels[language].adminNotified}`,
+      reply_markup: backMarkup(),
     }).catch((error) => logger.warn({ error }, "Unable to finish QR timer"));
   }, FIVE_MINUTES);
 }
@@ -327,12 +341,12 @@ async function handleQr(chatId: number, user: NonNullable<Awaited<ReturnType<typ
 async function handleBalance(chatId: number, user: NonNullable<Awaited<ReturnType<typeof getUser>>>) {
   const language = languageFor(user);
   const price = priceFor(user.referralCount);
-  await sendMessage(chatId, labels[language].balanceText(inr(user.balancePaise), usd(user.balancePaise), inr(price), user.referralCount), menuMarkup());
+  await sendMessage(chatId, labels[language].balanceText(inr(user.balancePaise), usd(user.balancePaise), inr(price), user.referralCount), backMarkup());
 }
 
 async function handleRefer(chatId: number, user: NonNullable<Awaited<ReturnType<typeof getUser>>>) {
   const language = languageFor(user);
-  await sendMessage(chatId, labels[language].referral(`https://t.me/${botUsername}?start=ref_${user.telegramId}`, user.referralCount), menuMarkup());
+  await sendMessage(chatId, labels[language].referral(`https://t.me/${botUsername}?start=ref_${user.telegramId}`, user.referralCount), backMarkup());
 }
 
 async function handleUserCallback(query: TelegramCallback) {
@@ -352,7 +366,13 @@ async function handleUserCallback(query: TelegramCallback) {
     return;
   }
   if (data === "menu:home") {
-    await showMenu(message.chat.id, user);
+    await db.update(botUsers).set({ pendingAction: null, pendingMethod: null, pendingAccount: null }).where(eq(botUsers.telegramId, user.telegramId));
+    await telegram("editMessageText", {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      text: labels[language].menu,
+      reply_markup: menuMarkup(),
+    });
     return;
   }
   if (data === "menu:qr") {
@@ -374,7 +394,7 @@ async function handleUserCallback(query: TelegramCallback) {
   if (data.startsWith("withdraw_method:")) {
     const method = data.endsWith(":usdt") ? "USDT" : "INR";
     await db.update(botUsers).set({ pendingAction: "withdraw_account", pendingMethod: method }).where(eq(botUsers.telegramId, user.telegramId));
-    await sendMessage(message.chat.id, method === "USDT" ? labels[language].askUsdt : labels[language].askInr);
+    await sendMessage(message.chat.id, method === "USDT" ? labels[language].askUsdt : labels[language].askInr, backMarkup());
     return;
   }
   if (data === "withdraw_submit") {
@@ -393,7 +413,7 @@ async function handleUserCallback(query: TelegramCallback) {
       const adminMessage = await sendMessage(ADMIN_CHAT_ID, `New withdrawal #${withdrawal.id}\nUser: ${formatUser(query.from)}\nMethod: ${withdrawal.method}\nAccount: ${withdrawal.account}\nAmount: ₹${inr(withdrawal.amountPaise)} / $${usd(withdrawal.amountPaise)}`, adminMarkup("withdraw", withdrawal.id));
       await db.update(withdrawals).set({ adminMessageId: adminMessage.message_id }).where(eq(withdrawals.id, withdrawal.id));
     }
-    await sendMessage(message.chat.id, labels[language].submitted, menuMarkup());
+    await sendMessage(message.chat.id, labels[language].submitted, backMarkup());
   }
 }
 
@@ -456,8 +476,7 @@ async function handleAdminReply(message: TelegramMessage): Promise<boolean> {
   await db.update(qrRequests).set({ link: url }).where(eq(qrRequests.id, request.id));
   const user = await getUser(request.telegramId);
   if (user) {
-    const language = languageFor(user);
-    await sendMessage(Number(request.telegramId), `${labels[language].linkSent}\n\n${url}`);
+    await sendMessage(Number(request.telegramId), url);
   }
   await sendMessage(ADMIN_CHAT_ID, `QR link forwarded to user for request #${request.id}. Now choose Approve or Decline.`);
   return true;
@@ -488,7 +507,7 @@ async function handleMessage(message: TelegramMessage) {
       await sendMessage(message.chat.id, labels[language].low, methodMarkup());
     } else {
       await sendMessage(message.chat.id, labels[language].confirm(user.pendingMethod ?? "INR", account, inr(user.balancePaise)), {
-        inline_keyboard: [[{ text: "Submit", callback_data: "withdraw_submit" }], [{ text: "Back", callback_data: "menu:home" }]],
+        inline_keyboard: [[{ text: "Submit", callback_data: "withdraw_submit" }], [{ text: "‹ Back to menu", callback_data: "menu:home" }]],
       });
     }
     return;
